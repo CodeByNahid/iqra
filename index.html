@@ -1,0 +1,661 @@
+
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>IQRA Private Center</title>
+<link href="https://fonts.googleapis.com/css2?family=Amiri:wght@400;700&family=Nunito:wght@400;600;700;800&display=swap" rel="stylesheet"/>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/lottie-web/5.12.2/lottie.min.js"></script>
+
+<!-- Firebase SDK -->
+<script type="module">
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+  import { getFirestore, collection, addDoc, getDocs, deleteDoc, doc, query, where, Timestamp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+
+  // ── PASTE YOUR REAL CONFIG HERE ──────────────────────────────────────────
+
+const firebaseConfig = {
+
+    apiKey: "AIzaSyC3bH1Uvp1DhRWxYhsGhh5Aa2ExTwY_nJw",
+
+    authDomain: "iqraprivatecenter-b5a8a.firebaseapp.com",
+
+    projectId: "iqraprivatecenter-b5a8a",
+
+    storageBucket: "iqraprivatecenter-b5a8a.firebasestorage.app",
+
+    messagingSenderId: "944167163854",
+
+    appId: "1:944167163854:web:f7a46795604851e367bd9f",
+
+    measurementId: "G-WSDH2XYR8X"
+
+  };
+  // ─────────────────────────────────────────────────────────────────────────
+
+  const app = initializeApp(firebaseConfig);
+  const db  = getFirestore(app);
+
+  // ── helpers ──────────────────────────────────────────────────────────────
+  function todayStr(){
+    return new Date().toISOString().split("T")[0];
+  }
+  function dayName(dateStr){
+    const days=["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
+    return days[new Date(dateStr).getDay()];
+  }
+  async function purgeOldDocs(col){
+    const today = todayStr();
+    const snap  = await getDocs(collection(db, col));
+    snap.forEach(async d=>{
+      if(d.data().date < today) await deleteDoc(doc(db,col,d.id));
+    });
+  }
+
+  // ── CLASS INFO ────────────────────────────────────────────────────────────
+  window.submitClassInfo = async function(){
+    const fields=["ci-date","ci-teacher","ci-class","ci-subject","ci-target","ci-today"];
+    const vals  = fields.map(id=>document.getElementById(id).value.trim());
+    if(vals.some(v=>!v)){ showMsg("class-msg","⚠ Please fill all fields.","warn"); return; }
+    try{
+      await addDoc(collection(db,"classInfo"),{
+        date:vals[0], teacherName:vals[1], class:vals[2],
+        subject:vals[3], targetTopic:vals[4], todayTopic:vals[5],
+        createdAt:Timestamp.now()
+      });
+      fields.forEach(id=>document.getElementById(id).value="");
+      showMsg("class-msg","✅ Class info saved!","ok");
+    }catch(e){ showMsg("class-msg","❌ Error: "+e.message,"err"); }
+  };
+
+  // ── EXAM INFO ─────────────────────────────────────────────────────────────
+  window.submitExamInfo = async function(){
+    const date=document.getElementById("ei-date").value.trim();
+    const cls =document.getElementById("ei-class").value.trim();
+    const subj=document.getElementById("ei-subject").value.trim();
+    const topics=document.getElementById("ei-topics").value.trim();
+    if(!date||!cls||!subj||!topics){ showMsg("exam-msg","⚠ Please fill all fields.","warn"); return; }
+
+    // duplicate check
+    const q=query(collection(db,"examInfo"), where("date","==",date), where("class","==",cls));
+    const snap=await getDocs(q);
+    if(!snap.empty){ showMsg("exam-msg","⚠ Exam already exists for this date & class!","warn"); return; }
+
+    try{
+      await addDoc(collection(db,"examInfo"),{
+        date, class:cls, subject:subj, examTopics:topics, createdAt:Timestamp.now()
+      });
+      ["ei-date","ei-class","ei-subject","ei-topics"].forEach(id=>document.getElementById(id).value="");
+      showMsg("exam-msg","✅ Exam info saved!","ok");
+    }catch(e){ showMsg("exam-msg","❌ Error: "+e.message,"err"); }
+  };
+
+  // ── VIEW CLASS INFO ───────────────────────────────────────────────────────
+  window.loadClassView = async function(){
+    await purgeOldDocs("classInfo");
+    const snap=await getDocs(collection(db,"classInfo"));
+    let rows=[];
+    snap.forEach(d=>rows.push({id:d.id,...d.data()}));
+    rows=rows.filter(r=>r.date>=todayStr());
+    rows.sort((a,b)=>a.date>b.date?1:-1);
+    window._classRows=rows;
+    renderClassTable(rows);
+  };
+
+  window.filterClassTable = function(){
+    const teacher=document.getElementById("filter-teacher").value.trim().toLowerCase();
+    const cls    =document.getElementById("filter-class").value.trim().toLowerCase();
+    let rows=(window._classRows||[]).filter(r=>{
+      return (!teacher||r.teacherName.toLowerCase().includes(teacher))&&
+             (!cls    ||r.class.toLowerCase().includes(cls));
+    });
+    renderClassTable(rows);
+  };
+
+  function renderClassTable(rows){
+    const tbody=document.getElementById("class-tbody");
+    if(!rows.length){ tbody.innerHTML='<tr><td colspan="7" style="text-align:center;padding:20px;color:var(--muted)">No records found.</td></tr>'; return; }
+    tbody.innerHTML=rows.map(r=>`
+      <tr>
+        <td>${r.date}</td>
+        <td>${dayName(r.date)}</td>
+        <td>${r.teacherName}</td>
+        <td>${r.class}</td>
+        <td>${r.subject}</td>
+        <td>${r.targetTopic}</td>
+        <td>${r.todayTopic}</td>
+      </tr>`).join("");
+  }
+
+  // ── VIEW EXAM INFO ────────────────────────────────────────────────────────
+  window.loadExamView = async function(){
+    await purgeOldDocs("examInfo");
+    const snap=await getDocs(collection(db,"examInfo"));
+    let rows=[];
+    snap.forEach(d=>rows.push({id:d.id,...d.data()}));
+    rows=rows.filter(r=>r.date>=todayStr());
+    rows.sort((a,b)=>a.date>b.date?1:-1);
+    window._examRows=rows;
+    renderExamTable(rows);
+  };
+
+  window.filterExamTable = function(){
+    const cls=document.getElementById("filter-exam-class").value.trim().toLowerCase();
+    let rows=(window._examRows||[]).filter(r=>!cls||r.class.toLowerCase().includes(cls));
+    renderExamTable(rows);
+  };
+
+  function renderExamTable(rows){
+    const tbody=document.getElementById("exam-tbody");
+    if(!rows.length){ tbody.innerHTML='<tr><td colspan="5" style="text-align:center;padding:20px;color:var(--muted)">No records found.</td></tr>'; return; }
+    tbody.innerHTML=rows.map(r=>`
+      <tr>
+        <td>${r.date}</td>
+        <td>${dayName(r.date)}</td>
+        <td>${r.class}</td>
+        <td>${r.subject}</td>
+        <td>${r.examTopics}</td>
+      </tr>`).join("");
+  }
+
+  // ── message helper ────────────────────────────────────────────────────────
+  window.showMsg = function(id, text, type){
+    const el=document.getElementById(id);
+    el.textContent=text;
+    el.className="form-msg "+type;
+    el.style.display="block";
+    setTimeout(()=>el.style.display="none",4000);
+  };
+</script>
+
+<style>
+/* ── CSS VARIABLES ─────────────────────────────────────────── */
+:root{
+  --bg:        #0d1117;
+  --surface:   #161b22;
+  --surface2:  #1e2530;
+  --border:    #30363d;
+  --accent:    #2dba8c;
+  --accent2:   #f0a500;
+  --text:      #e6edf3;
+  --muted:     #8b949e;
+  --danger:    #f85149;
+  --warn:      #f0a500;
+  --ok:        #2dba8c;
+  --radius:    12px;
+  --shadow:    0 4px 24px rgba(0,0,0,.5);
+}
+
+/* ── RESET & BASE ───────────────────────────────────────────── */
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+html{scroll-behavior:smooth}
+body{
+  font-family:'Nunito',sans-serif;
+  background:var(--bg);
+  color:var(--text);
+  min-height:100vh;
+  overflow-x:hidden;
+}
+
+/* ── ANIMATED BG ────────────────────────────────────────────── */
+body::before{
+  content:'';
+  position:fixed;inset:0;
+  background:
+    radial-gradient(ellipse 80% 60% at 10% 10%,  rgba(45,186,140,.07) 0%, transparent 70%),
+    radial-gradient(ellipse 60% 50% at 90% 80%,  rgba(240,165,0,.06)  0%, transparent 70%);
+  pointer-events:none;z-index:0;
+}
+
+/* ── LAYOUT ─────────────────────────────────────────────────── */
+.page{position:relative;z-index:1}
+section{display:none;animation:fadeUp .4s ease}
+section.active{display:block}
+
+@keyframes fadeUp{
+  from{opacity:0;transform:translateY(18px)}
+  to  {opacity:1;transform:translateY(0)}
+}
+
+/* ── HEADER ─────────────────────────────────────────────────── */
+header{
+  position:sticky;top:0;z-index:100;
+  background:rgba(13,17,23,.85);
+  backdrop-filter:blur(12px);
+  border-bottom:1px solid var(--border);
+  padding:12px 24px;
+  display:flex;align-items:center;gap:14px;
+}
+.logo-wrap{
+  width:48px;height:48px;
+  background:linear-gradient(135deg,var(--accent),var(--accent2));
+  border-radius:50%;
+  display:flex;align-items:center;justify-content:center;
+  font-family:'Amiri',serif;font-size:22px;font-weight:700;color:#fff;
+  flex-shrink:0;
+  box-shadow:0 0 16px rgba(45,186,140,.4);
+}
+.brand{
+  display:flex;flex-direction:column;
+}
+.brand-name{
+  font-family:'Amiri',serif;
+  font-size:1.3rem;font-weight:700;
+  background:linear-gradient(90deg,var(--accent),var(--accent2));
+  -webkit-background-clip:text;-webkit-text-fill-color:transparent;
+  line-height:1.1;
+}
+.brand-sub{font-size:.72rem;color:var(--muted);letter-spacing:.04em}
+
+/* ── HERO SECTION ───────────────────────────────────────────── */
+#home{padding:0 16px 48px}
+.hero{
+  max-width:700px;margin:0 auto;
+  text-align:center;padding:32px 16px 0;
+}
+#lottie-wrap{
+  width:280px;height:280px;
+  margin:0 auto 24px;
+  filter:drop-shadow(0 0 30px rgba(45,186,140,.25));
+}
+.hero-title{
+  font-family:'Amiri',serif;
+  font-size:clamp(1.8rem,5vw,2.8rem);
+  font-weight:700;
+  background:linear-gradient(135deg,var(--accent),#fff 60%,var(--accent2));
+  -webkit-background-clip:text;-webkit-text-fill-color:transparent;
+  line-height:1.2;margin-bottom:10px;
+}
+.hero-sub{
+  color:var(--muted);font-size:.95rem;
+  max-width:420px;margin:0 auto 36px;line-height:1.6;
+}
+
+/* ── NAV BUTTONS ────────────────────────────────────────────── */
+.nav-grid{
+  display:grid;
+  grid-template-columns:repeat(2,1fr);
+  gap:14px;
+  max-width:520px;margin:0 auto;
+}
+.nav-btn{
+  position:relative;
+  padding:20px 14px;
+  border-radius:var(--radius);
+  border:1px solid var(--border);
+  background:var(--surface);
+  color:var(--text);
+  font-family:'Nunito',sans-serif;
+  font-size:.95rem;font-weight:700;
+  cursor:pointer;
+  transition:all .25s;
+  display:flex;flex-direction:column;align-items:center;gap:8px;
+  overflow:hidden;
+}
+.nav-btn::before{
+  content:'';
+  position:absolute;inset:0;
+  background:linear-gradient(135deg,rgba(45,186,140,.08),transparent);
+  opacity:0;transition:opacity .25s;
+}
+.nav-btn:hover::before{opacity:1}
+.nav-btn:hover{border-color:var(--accent);transform:translateY(-3px);box-shadow:0 8px 24px rgba(45,186,140,.15)}
+.nav-btn:active{transform:translateY(0)}
+.nav-btn .btn-icon{font-size:1.8rem}
+.nav-btn.accent2:hover{border-color:var(--accent2);box-shadow:0 8px 24px rgba(240,165,0,.15)}
+.nav-btn.accent2::before{background:linear-gradient(135deg,rgba(240,165,0,.08),transparent)}
+
+/* ── INNER SECTIONS ─────────────────────────────────────────── */
+.section-wrap{
+  max-width:780px;margin:0 auto;padding:32px 16px 64px;
+}
+.section-header{
+  display:flex;align-items:center;gap:12px;margin-bottom:28px;
+}
+.back-btn{
+  background:var(--surface);border:1px solid var(--border);
+  color:var(--text);border-radius:8px;padding:8px 14px;
+  cursor:pointer;font-size:.85rem;font-family:'Nunito',sans-serif;
+  transition:all .2s;
+}
+.back-btn:hover{border-color:var(--accent);color:var(--accent)}
+.section-title{
+  font-family:'Amiri',serif;
+  font-size:1.6rem;font-weight:700;
+  color:var(--accent);
+}
+
+/* ── FORM CARD ──────────────────────────────────────────────── */
+.card{
+  background:var(--surface);
+  border:1px solid var(--border);
+  border-radius:var(--radius);
+  padding:28px;
+  box-shadow:var(--shadow);
+}
+.form-grid{
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(220px,1fr));
+  gap:16px;
+}
+.form-group{display:flex;flex-direction:column;gap:6px}
+label{font-size:.82rem;font-weight:700;color:var(--muted);letter-spacing:.04em;text-transform:uppercase}
+input,textarea,select{
+  background:var(--surface2);
+  border:1px solid var(--border);
+  border-radius:8px;
+  color:var(--text);
+  font-family:'Nunito',sans-serif;
+  font-size:.92rem;
+  padding:10px 12px;
+  transition:border-color .2s;
+  outline:none;
+  width:100%;
+}
+input:focus,textarea:focus,select:focus{border-color:var(--accent)}
+textarea{resize:vertical;min-height:80px}
+
+.submit-btn{
+  margin-top:20px;
+  padding:12px 32px;
+  background:linear-gradient(135deg,var(--accent),#1a9e74);
+  border:none;border-radius:8px;
+  color:#fff;font-family:'Nunito',sans-serif;font-weight:800;font-size:.95rem;
+  cursor:pointer;transition:all .2s;
+  display:block;width:100%;
+}
+.submit-btn:hover{transform:translateY(-2px);box-shadow:0 6px 20px rgba(45,186,140,.4)}
+.submit-btn:active{transform:translateY(0)}
+
+.form-msg{
+  display:none;
+  margin-top:14px;
+  padding:10px 14px;
+  border-radius:8px;
+  font-size:.9rem;font-weight:700;
+}
+.form-msg.ok  {background:rgba(45,186,140,.15);color:var(--ok);border:1px solid rgba(45,186,140,.3)}
+.form-msg.warn{background:rgba(240,165,0,.15); color:var(--warn);border:1px solid rgba(240,165,0,.3)}
+.form-msg.err {background:rgba(248,81,73,.15); color:var(--danger);border:1px solid rgba(248,81,73,.3)}
+
+/* ── FILTER BAR ─────────────────────────────────────────────── */
+.filter-bar{
+  display:flex;flex-wrap:wrap;gap:10px;
+  margin-bottom:18px;align-items:flex-end;
+}
+.filter-bar input{max-width:200px}
+.filter-btn{
+  padding:10px 20px;
+  background:var(--surface);
+  border:1px solid var(--border);
+  border-radius:8px;color:var(--text);
+  font-family:'Nunito',sans-serif;font-weight:700;font-size:.88rem;
+  cursor:pointer;transition:all .2s;white-space:nowrap;
+}
+.filter-btn:hover{border-color:var(--accent);color:var(--accent)}
+
+.load-btn{
+  padding:10px 22px;
+  background:linear-gradient(135deg,var(--accent2),#c88500);
+  border:none;border-radius:8px;
+  color:#fff;font-family:'Nunito',sans-serif;font-weight:800;font-size:.9rem;
+  cursor:pointer;transition:all .2s;white-space:nowrap;
+}
+.load-btn:hover{transform:translateY(-2px);box-shadow:0 6px 18px rgba(240,165,0,.35)}
+
+/* ── TABLE ──────────────────────────────────────────────────── */
+.table-wrap{overflow-x:auto;border-radius:var(--radius);border:1px solid var(--border)}
+table{width:100%;border-collapse:collapse;min-width:600px}
+thead tr{background:var(--surface2)}
+th{
+  padding:12px 14px;text-align:left;
+  font-size:.78rem;font-weight:800;
+  text-transform:uppercase;letter-spacing:.06em;color:var(--accent);
+  border-bottom:1px solid var(--border);white-space:nowrap;
+}
+td{
+  padding:11px 14px;font-size:.88rem;
+  border-bottom:1px solid rgba(48,54,61,.5);
+  vertical-align:top;
+}
+tbody tr:last-child td{border-bottom:none}
+tbody tr:hover{background:rgba(45,186,140,.04)}
+tbody tr:nth-child(even){background:rgba(255,255,255,.015)}
+
+/* ── MOBILE ─────────────────────────────────────────────────── */
+@media(max-width:480px){
+  header{padding:10px 14px;gap:10px}
+  .logo-wrap{width:40px;height:40px;font-size:18px}
+  .brand-name{font-size:1.1rem}
+  .nav-grid{grid-template-columns:repeat(2,1fr);gap:10px}
+  .nav-btn{padding:16px 8px;font-size:.82rem}
+  .nav-btn .btn-icon{font-size:1.5rem}
+  .card{padding:18px}
+  .form-grid{grid-template-columns:1fr}
+  #lottie-wrap{width:220px;height:220px}
+}
+</style>
+</head>
+<body>
+
+<!-- ── HEADER ──────────────────────────────────────────────────────────────── -->
+<header>
+  <div class="logo-wrap">ا</div>
+  <div class="brand">
+    <span class="brand-name">IQRA Private Center</span>
+    <span class="brand-sub">Excellence in Education</span>
+  </div>
+</header>
+
+<div class="page">
+
+<!-- ══════════════════════════════════════════════════════════════
+     HOME
+══════════════════════════════════════════════════════════════════ -->
+<section id="home" class="active">
+  <div class="hero">
+    <div id="lottie-wrap"></div>
+    <h1 class="hero-title">Welcome to IQRA Private Center</h1>
+    <p class="hero-sub">Manage class records, exam schedules, and learning progress — all in one place.</p>
+
+    <div class="nav-grid">
+      <button class="nav-btn" onclick="showSection('class-info')">
+        <span class="btn-icon">📝</span>
+        Class Info
+      </button>
+      <button class="nav-btn accent2" onclick="showSection('exam-info')">
+        <span class="btn-icon">📋</span>
+        Exam Info
+      </button>
+      <button class="nav-btn" onclick="showSection('view-class'); loadClassView()">
+        <span class="btn-icon">📊</span>
+        View Class Info
+      </button>
+      <button class="nav-btn accent2" onclick="showSection('view-exam'); loadExamView()">
+        <span class="btn-icon">🗓️</span>
+        View Exam Info
+      </button>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════════════════════════════════════════════════════════
+     1. CLASS INFO FORM
+══════════════════════════════════════════════════════════════════ -->
+<section id="class-info">
+  <div class="section-wrap">
+    <div class="section-header">
+      <button class="back-btn" onclick="showSection('home')">← Back</button>
+      <h2 class="section-title">📝 Class Info</h2>
+    </div>
+    <div class="card">
+      <div class="form-grid">
+        <div class="form-group">
+          <label>Date</label>
+          <input type="date" id="ci-date"/>
+        </div>
+        <div class="form-group">
+          <label>Teacher Name</label>
+          <input type="text" id="ci-teacher" placeholder="e.g. Mr. Rahman"/>
+        </div>
+        <div class="form-group">
+          <label>Class</label>
+          <input type="text" id="ci-class" placeholder="e.g. Class 5"/>
+        </div>
+        <div class="form-group">
+          <label>Subject</label>
+          <input type="text" id="ci-subject" placeholder="e.g. Mathematics"/>
+        </div>
+        <div class="form-group">
+          <label>Target Topic</label>
+          <input type="text" id="ci-target" placeholder="e.g. Chapter 3 – Fractions"/>
+        </div>
+        <div class="form-group">
+          <label>Today's Topic</label>
+          <input type="text" id="ci-today" placeholder="e.g. Adding fractions"/>
+        </div>
+      </div>
+      <button class="submit-btn" onclick="submitClassInfo()">Save Class Info</button>
+      <div class="form-msg" id="class-msg"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════════════════════════════════════════════════════════
+     2. EXAM INFO FORM
+══════════════════════════════════════════════════════════════════ -->
+<section id="exam-info">
+  <div class="section-wrap">
+    <div class="section-header">
+      <button class="back-btn" onclick="showSection('home')">← Back</button>
+      <h2 class="section-title">📋 Exam Info</h2>
+    </div>
+    <div class="card">
+      <div class="form-grid">
+        <div class="form-group">
+          <label>Date</label>
+          <input type="date" id="ei-date"/>
+        </div>
+        <div class="form-group">
+          <label>Class</label>
+          <input type="text" id="ei-class" placeholder="e.g. Class 8"/>
+        </div>
+        <div class="form-group">
+          <label>Subject</label>
+          <input type="text" id="ei-subject" placeholder="e.g. Science"/>
+        </div>
+        <div class="form-group" style="grid-column:1/-1">
+          <label>Exam Topics</label>
+          <textarea id="ei-topics" placeholder="List the topics covered in this exam…"></textarea>
+        </div>
+      </div>
+      <button class="submit-btn" style="background:linear-gradient(135deg,var(--accent2),#c88500)" onclick="submitExamInfo()">Save Exam Info</button>
+      <div class="form-msg" id="exam-msg"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════════════════════════════════════════════════════════
+     3. VIEW CLASS INFO
+══════════════════════════════════════════════════════════════════ -->
+<section id="view-class">
+  <div class="section-wrap">
+    <div class="section-header">
+      <button class="back-btn" onclick="showSection('home')">← Back</button>
+      <h2 class="section-title">📊 View Class Info</h2>
+    </div>
+
+    <div class="filter-bar">
+      <div class="form-group">
+        <label>Filter by Teacher</label>
+        <input type="text" id="filter-teacher" placeholder="Teacher name…" oninput="filterClassTable()"/>
+      </div>
+      <div class="form-group">
+        <label>Filter by Class</label>
+        <input type="text" id="filter-class" placeholder="Class…" oninput="filterClassTable()"/>
+      </div>
+      <button class="load-btn" onclick="loadClassView()">🔄 Refresh</button>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Date</th><th>Day</th><th>Teacher</th>
+            <th>Class</th><th>Subject</th>
+            <th>Target Topic</th><th>Today's Topic</th>
+          </tr>
+        </thead>
+        <tbody id="class-tbody">
+          <tr><td colspan="7" style="text-align:center;padding:20px;color:var(--muted)">Click Refresh to load data.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<!-- ══════════════════════════════════════════════════════════════
+     4. VIEW EXAM INFO
+══════════════════════════════════════════════════════════════════ -->
+<section id="view-exam">
+  <div class="section-wrap">
+    <div class="section-header">
+      <button class="back-btn" onclick="showSection('home')">← Back</button>
+      <h2 class="section-title">🗓️ View Exam Info</h2>
+    </div>
+
+    <div class="filter-bar">
+      <div class="form-group">
+        <label>Filter by Class</label>
+        <input type="text" id="filter-exam-class" placeholder="Class…" oninput="filterExamTable()"/>
+      </div>
+      <button class="load-btn" onclick="loadExamView()">🔄 Refresh</button>
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>Date</th><th>Day</th><th>Class</th>
+            <th>Subject</th><th>Exam Topics</th>
+          </tr>
+        </thead>
+        <tbody id="exam-tbody">
+          <tr><td colspan="5" style="text-align:center;padding:20px;color:var(--muted)">Click Refresh to load data.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+</div><!-- .page -->
+
+<script>
+// ── SECTION SWITCHER ─────────────────────────────────────────────────────────
+function showSection(id){
+  document.querySelectorAll("section").forEach(s=>s.classList.remove("active"));
+  document.getElementById(id).classList.add("active");
+  window.scrollTo({top:0,behavior:"smooth"});
+}
+
+// ── SET TODAY AS DEFAULT FOR DATE INPUTS ──────────────────────────────────────
+document.querySelectorAll('input[type="date"]').forEach(el=>{
+  el.value = new Date().toISOString().split("T")[0];
+});
+
+// ── LOTTIE ANIMATION (education theme from LottieFiles CDN) ──────────────────
+lottie.loadAnimation({
+  container: document.getElementById("lottie-wrap"),
+  renderer:  "svg",
+  loop:      true,
+  autoplay:  true,
+  // Free public education animation (Lottie public CDN)
+  path: "https://assets9.lottiefiles.com/packages/lf20_wd1udlcz.json"
+});
+</script>
+</body>
+</html>
+
+
